@@ -564,6 +564,62 @@ defineEval("cli-fail", {
     expect(`${drift.stdout}\n${drift.stderr}`).toMatch(/CassetteDriftError|drift/i);
   });
 
+  it("replays examples/anthropic-messages strictly without a key and fails on missing tool_use or temperature/model drift", () => {
+    const example = "examples/anthropic-messages";
+    const cassetteName = "anthropic-messages--weather-tool-turn.evalvcr.json";
+    const cassetteDir = `${example}/cassettes`;
+    const baseEnv = {
+      ...process.env,
+      ANTHROPIC_BASE_URL: "https://api.anthropic.com",
+      ANTHROPIC_MODEL: "claude-sonnet-4-20250514",
+      ANTHROPIC_VERSION: "2023-06-01",
+      ANTHROPIC_API_KEY: "",
+      ANTHROPIC_TEMPERATURE: "0",
+      ANTHROPIC_MAX_TOKENS: "256",
+    };
+    const run = (dir: string, env = baseEnv) => spawnSync(process.execPath, [
+      cliPath, "run", example, "--mode", "strict", "--cassette-dir", dir, "--no-persist", "--json",
+    ], { cwd: repoRoot, encoding: "utf8", env });
+
+    const raw = readFileSync(join(repoRoot, cassetteDir, cassetteName), "utf8");
+    const recorded = JSON.parse(raw);
+    expect(recorded.interactions[0].request.headers).toMatchObject({
+      "x-api-key": "[REDACTED:SECRET]",
+    });
+
+    const positive = run(cassetteDir);
+    expect(positive.status, positive.stderr).toBe(0);
+    expect(JSON.parse(positive.stdout)).toMatchObject({ status: "passed", summary: { averageScore: 1 } });
+
+    // A rotated key is not part of the fingerprint.
+    const rotated = run(cassetteDir, { ...baseEnv, ANTHROPIC_API_KEY: "sk-ant-rotated-key-123" });
+    expect(rotated.status, rotated.stderr).toBe(0);
+
+    const badDir = makeTempDir();
+    const cassette = JSON.parse(raw);
+    cassette.interactions[0].response.body.content = cassette.interactions[0].response.body.content.filter(
+      (block: Record<string, unknown>) => block.type !== "tool_use"
+    );
+    writeFileSync(join(badDir, cassetteName), JSON.stringify(cassette), "utf8");
+    const negative = run(badDir);
+    expect(negative.status, negative.stderr).toBe(1);
+    expect(JSON.parse(negative.stdout)).toMatchObject({
+      status: "failed", summary: { averageScore: 0.6667 }, suites: [{ threshold: 1 }],
+    });
+
+    const tempDrift = spawnSync(process.execPath, [cliPath, "run", example, "--mode", "strict", "--cassette-dir", cassetteDir, "--no-persist"], {
+      cwd: repoRoot, encoding: "utf8", env: { ...baseEnv, ANTHROPIC_TEMPERATURE: "0.7" },
+    });
+    expect(tempDrift.status).toBe(1);
+    expect(`${tempDrift.stdout}\n${tempDrift.stderr}`).toMatch(/CassetteDriftError|drift/i);
+
+    const modelDrift = spawnSync(process.execPath, [cliPath, "run", example, "--mode", "strict", "--cassette-dir", cassetteDir, "--no-persist"], {
+      cwd: repoRoot, encoding: "utf8", env: { ...baseEnv, ANTHROPIC_MODEL: "claude-3-5-haiku-20241022" },
+    });
+    expect(modelDrift.status).toBe(1);
+    expect(`${modelDrift.stdout}\n${modelDrift.stderr}`).toMatch(/CassetteDriftError|drift/i);
+  });
+
   it("prints aligned version directly and via symlinked bin entry", () => {
     const direct = runCliProc(["--version"]);
     expect(direct.status).toBe(0);

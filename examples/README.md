@@ -76,3 +76,12 @@ node packages/core/dist/cli.js run examples/azure-openai --mode strict --cassett
 pnpm build
 node packages/core/dist/cli.js run examples/aws-bedrock --mode strict --cassette-dir examples/aws-bedrock/cassettes --no-persist
 ```
+
+## 7. Anthropic Messages replay
+
+`examples/anthropic-messages` records one Anthropic `POST /v1/messages` `tool_use` turn through `createVCRFetch` (`x-api-key` header redacted to `[REDACTED:SECRET]`, no `@anthropic-ai/sdk` dependency) and replays it with no Anthropic credentials and no network:
+
+```bash
+pnpm build
+node packages/core/dist/cli.js run examples/anthropic-messages --mode strict --cassette-dir examples/anthropic-messages/cassettes --no-persist
+```
